@@ -487,12 +487,21 @@ async def evaluate_query(request: QueryRequest, raw_request: Request):
         chunks = outcome["chunks"]
         answer = outcome["answer"]
         chunks_text = [c["content"] for c in chunks]
-        metrics = evaluate(request.question, answer, chunks_text)
+        sources = [
+            c.get("meta", {}).get("source", "")
+            for c in chunks
+            if isinstance(c, dict) and c.get("meta", {}).get("source")
+        ]
+        metrics = evaluate(
+            request.question, answer, chunks_text, ground_truth=request.ground_truth or ""
+        )
         return EvaluatedQueryResponse(
             question=request.question,
             answer=answer,
             chunks_used=len(chunks),
             retrieval_type=outcome.get("retrieval_type", "crag"),
+            contexts=chunks_text,
+            sources=sources,
             **metrics,
         )
 
@@ -506,19 +515,30 @@ async def evaluate_query(request: QueryRequest, raw_request: Request):
             answer_relevance=0.0,
             context_precision=0.0,
             overall_score=0.0,
+            contexts=[],
+            sources=[],
         )
 
     chunks = rerank(request.question, fused[:20], top_k=request.top_k)
 
     answer = generate_answer(request.question, chunks)
     chunks_text = [c["content"] for c in chunks]
-    metrics = evaluate(request.question, answer, chunks_text)
+    sources = [
+        c.get("meta", {}).get("source", "")
+        for c in chunks
+        if isinstance(c, dict) and c.get("meta", {}).get("source")
+    ]
+    metrics = evaluate(
+        request.question, answer, chunks_text, ground_truth=request.ground_truth or ""
+    )
 
     return EvaluatedQueryResponse(
         question=request.question,
         answer=answer,
         chunks_used=len(chunks),
         retrieval_type=retrieval_type,
+        contexts=chunks_text,
+        sources=sources,
         **metrics,
     )
 

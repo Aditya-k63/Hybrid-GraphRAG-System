@@ -1,0 +1,151 @@
+name: Evals
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  offline-tests:
+    name: Offline eval tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Run offline eval tests
+        run: |
+          python -m pytest \
+            tests/test_evals_gate.py \
+            tests/test_evals_retrieval_metrics.py \
+            tests/test_evals_ragas_backend.py \
+            tests/test_ragas.py -v
+
+  ragas-gate:
+    name: RAGAS eval gate
+    needs: offline-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: graphrag
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d graphrag"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      neo4j:
+        image: neo4j:5
+        env:
+          NEO4J_AUTH: neo4j/password
+        ports:
+          - 7687:7687
+        options: >-
+          --health-cmd "neo4j status"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DB_HOST: localhost
+      DB_PORT: 5432
+      DB_NAME: graphrag
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      DB_SSLMODE: disable
+      NEO4J_URI: bolt://localhost:7687
+      NEO4J_USER: neo4j
+      NEO4J_PASSWORD: password
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      API_KEY: test-key
+      RATE_LIMIT_REQUESTS: "9999"
+      ENABLE_LIVE_LLM: "true"
+      BASE_URL: http://localhost:8000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Check for the judge API key
+        id: judge
+        run: |
+          if [ -n "$GROQ_API_KEY" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::GROQ_API_KEY is not configured - skipping the RAGAS gate."
+          fi
+      - name: Initialize database
+        if: steps.judge.outputs.run == 'true'
+        run: |
+          python -c "
+          import psycopg2
+          conn = psycopg2.connect(host='localhost', dbname='graphrag', user='postgres', password='postgres', sslmode='disable')
+          cur = conn.cursor()
+          cur.execute('CREATE EXTENSION IF NOT EXISTS vector')
+          cur.execute('''CREATE TABLE IF NOT EXISTS document_sections (
+              id BIGSERIAL PRIMARY KEY, content TEXT NOT NULL,
+              meta JSONB, embedding VECTOR(384))''')
+          cur.execute('''CREATE TABLE IF NOT EXISTS search_analytics (
+              id BIGSERIAL PRIMARY KEY, question TEXT, retrieval_type VARCHAR(20),
+              chunks_used INT, latency_ms FLOAT, created_at TIMESTAMP DEFAULT NOW())''')
+          conn.commit()
+          cur.close()
+          conn.close()
+          print('Database initialized')
+          "
+      - name: Seed test documents
+        if: steps.judge.outputs.run == 'true'
+        run: python scripts/seed_benchmark_data.py
+      - name: Start API server
+        if: steps.judge.outputs.run == 'true'
+        run: |
+          uvicorn app.main:app --host 0.0.0.0 --port 8000 > server.log 2>&1 &
+          for i in {1..30}; do
+            if curl --fail --silent http://localhost:8000/health > /tmp/health.json; then
+              cat /tmp/health.json
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "API failed to become ready"
+          cat server.log
+          exit 1
+      - name: Run evals and the regression gate
+        if: steps.judge.outputs.run == 'true'
+        run: python evals/run_evals.py --out evals/results.json
+      - name: Dump server logs
+        if: always() && steps.judge.outputs.run == 'true'
+        run: cat server.log || true
+      - name: Upload the eval report
+        if: always() && steps.judge.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results
+          path: evals/results.json
+          retention-days: 30

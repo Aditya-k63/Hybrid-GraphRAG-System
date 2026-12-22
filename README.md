@@ -519,17 +519,30 @@ The project supports two evaluation paths.
 
 ### Live RAGAS evaluation
 
-When live LLM evaluation is enabled and the required dependencies are available, RAGAS evaluates:
+When live evaluation is enabled and the required dependencies are available, RAGAS evaluates:
 
 - **Faithfulness** — whether the generated answer is supported by the retrieved context.
 - **Answer relevance** — whether the answer addresses the question.
 - **Context precision** — whether retrieved context is useful for the answer.
+- **Context recall** and **factual correctness** — reference-based metrics, computed when the caller supplies a ground-truth answer.
 
 ### Deterministic fallback evaluation
 
 When live evaluation is disabled, such as in CI benchmarks, the system uses embedding-based semantic similarity as a deterministic proxy.
 
 This distinction is important: **semantic similarity is not the same measurement as RAGAS faithfulness**. The fallback exists to keep automated infrastructure tests reproducible and independent of external LLM availability.
+
+### Eval gate
+
+`evals/` drives `/evaluate-query` over `benchmark_dataset.json` (which carries reference answers), scores each answer with live RAGAS, adds retrieval ranking metrics (hit rate, MRR, recall@k, precision@k), and gates the run against `evals/baseline.json`:
+
+```bash
+python evals/run_evals.py                  # full gate (API running, GROQ_API_KEY set)
+python evals/run_evals.py --limit 5        # cheaper run while iterating
+python evals/run_evals.py --update-baseline
+```
+
+`.github/workflows/evals.yml` runs the offline gate tests on every push/PR and the live RAGAS gate when `GROQ_API_KEY` is configured. See [`evals/README.md`](evals/README.md).
 
 ---
 

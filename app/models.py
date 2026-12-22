@@ -7,6 +7,7 @@ class QueryRequest(BaseModel):
     session_id: str | None = None
     use_graph: bool = True
     mode: str = "hybrid"
+    ground_truth: str | None = None
 
 
 class QueryResponse(BaseModel):
@@ -39,6 +40,12 @@ class EvaluatedQueryResponse(BaseModel):
     answer_relevance: float
     context_precision: float
     overall_score: float
+    # Optional extras: populated by /evaluate-query so eval harnesses can
+    # compute retrieval metrics and reference-based RAGAS scores.
+    contexts: list[str] | None = None
+    sources: list[str] | None = None
+    context_recall: float | None = None
+    factual_correctness: float | None = None
 
 
 class DocumentInfo(BaseModel):

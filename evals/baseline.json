@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "updated_at": null,
+  "git_sha": null,
+  "metrics": {},
+  "notes": "Deliberately separate from benchmark_baseline.json: that baseline was produced by the deterministic CI benchmark (ENABLE_LIVE_LLM=false), while this gate uses live RAGAS scoring. Promote a reviewed run with `python evals/run_evals.py --update-baseline`."
+}

@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "thresholds": {
+    "faithfulness": 0.6,
+    "answer_relevance": 0.5,
+    "context_precision": 0.5,
+    "context_recall": 0.5,
+    "factual_correctness": 0.4,
+    "overall_score": 0.5,
+    "hit_rate": 0.6,
+    "mrr": 0.4
+  },
+  "regression_tolerance": 0.05,
+  "fail_on_nan": false,
+  "settings": {
+    "top_k": 5
+  }
+}

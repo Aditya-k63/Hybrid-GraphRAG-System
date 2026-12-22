@@ -7,3 +7,4 @@ venv/
 .venv/
 *.log
 model/
+evals/results.json
